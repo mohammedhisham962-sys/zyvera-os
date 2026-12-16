@@ -9,7 +9,7 @@ function expectedHostFromRequest(request: NextRequest): string | null {
   return host || null;
 }
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   if (!MUTATING_METHODS.has(request.method.toUpperCase())) {
     return NextResponse.next();
   }
