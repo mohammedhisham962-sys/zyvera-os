@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -76,12 +77,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def ensure_sync_database_url(self) -> "Settings":
-        """Derive DATABASE_SYNC_URL from DATABASE_URL when omitted (e.g. Render Blueprints)."""
+        """Derive DATABASE_SYNC_URL from DATABASE_URL when omitted and use /tmp on Vercel."""
         raw_sync = (self.database_sync_url or "").strip()
         if not raw_sync:
             self.database_sync_url = _normalize_sync_postgres_url(self.database_url)
         else:
             self.database_sync_url = _normalize_sync_postgres_url(raw_sync)
+        if os.environ.get("VERCEL") and self.sandbox_root_dir == ".sandboxes":
+            self.sandbox_root_dir = "/tmp/zyvera-sandboxes"
         return self
 
     @field_validator("jwt_secret_key")

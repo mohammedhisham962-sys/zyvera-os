@@ -10,6 +10,8 @@ import { ApiConfigurationError, getApiBaseUrl } from '../src/lib/api/config';
 
 const originalFetch = globalThis.fetch;
 const originalApiUrl = process.env.NEXT_PUBLIC_API_URL;
+const originalServiceApiUrl = process.env.API_URL;
+const originalInternalApiUrl = process.env.API_INTERNAL_URL;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -18,15 +20,35 @@ afterEach(() => {
   } else {
     process.env.NEXT_PUBLIC_API_URL = originalApiUrl;
   }
+  if (originalServiceApiUrl === undefined) {
+    delete process.env.API_URL;
+  } else {
+    process.env.API_URL = originalServiceApiUrl;
+  }
+  if (originalInternalApiUrl === undefined) {
+    delete process.env.API_INTERNAL_URL;
+  } else {
+    process.env.API_INTERNAL_URL = originalInternalApiUrl;
+  }
 });
 
 describe('getApiBaseUrl', () => {
+  it('prefers Vercel Service binding API_URL over NEXT_PUBLIC_API_URL on the server', () => {
+    process.env.API_URL = 'https://api.internal.vercel.app/';
+    process.env.NEXT_PUBLIC_API_URL = 'http://127.0.0.1:8000';
+    assert.equal(getApiBaseUrl(), 'https://api.internal.vercel.app');
+  });
+
   it('reads NEXT_PUBLIC_API_URL and strips trailing slashes', () => {
+    delete process.env.API_URL;
+    delete process.env.API_INTERNAL_URL;
     process.env.NEXT_PUBLIC_API_URL = 'http://127.0.0.1:8000/';
     assert.equal(getApiBaseUrl(), 'http://127.0.0.1:8000');
   });
 
-  it('throws ApiConfigurationError when NEXT_PUBLIC_API_URL is missing', () => {
+  it('throws ApiConfigurationError when all API URL variables are missing', () => {
+    delete process.env.API_URL;
+    delete process.env.API_INTERNAL_URL;
     delete process.env.NEXT_PUBLIC_API_URL;
     assert.throws(() => getApiBaseUrl(), ApiConfigurationError);
   });

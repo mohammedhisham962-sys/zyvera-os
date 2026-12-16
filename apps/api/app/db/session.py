@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 
@@ -30,13 +31,18 @@ ensure_pg_libpq_on_windows()
 
 _settings = get_settings()
 
-async_engine: AsyncEngine = create_async_engine(
-    _settings.database_url,
-    echo=_settings.db_echo,
-    pool_pre_ping=True,
-    pool_size=_settings.db_pool_size,
-    max_overflow=_settings.db_max_overflow,
-)
+_is_vercel_serverless = bool(os.environ.get("VERCEL"))
+_engine_kwargs: dict[str, object] = {
+    "echo": _settings.db_echo,
+    "pool_pre_ping": True,
+}
+if _is_vercel_serverless:
+    _engine_kwargs["poolclass"] = NullPool
+else:
+    _engine_kwargs["pool_size"] = _settings.db_pool_size
+    _engine_kwargs["max_overflow"] = _settings.db_max_overflow
+
+async_engine: AsyncEngine = create_async_engine(_settings.database_url, **_engine_kwargs)
 
 AsyncSessionLocal: async_sessionmaker[AsyncSession] = async_sessionmaker(
     bind=async_engine,
