@@ -1,8 +1,9 @@
 'use client';
 
 import * as React from 'react';
-import { Bot, Cpu, Settings2, ShieldCheck, Wrench } from 'lucide-react';
+import { Bot, Cpu, KeyRound, Settings2, ShieldCheck, Wrench } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthContext';
+import { AIProviderGatewayManager } from '@/components/settings/AIProviderGatewayManager';
 import {
   Badge,
   Button,
@@ -21,6 +22,7 @@ import type { AIProviderDto, AgentDto } from '@/lib/api';
 export default function AgentsPage() {
   const { hasAnyRole } = useAuth();
   const isAdmin = hasAnyRole(['SUPER_ADMIN', 'ADMIN']);
+  const [adminView, setAdminView] = React.useState<'gateway' | 'specs'>('gateway');
 
   const [agents, setAgents] = React.useState<AgentDto[]>([]);
   const [providers, setProviders] = React.useState<AIProviderDto[]>([]);
@@ -111,11 +113,42 @@ export default function AgentsPage() {
       <PageHeader
         eyebrow="Autonomous Engineering Workforce"
         title="AI Workforce"
-        description="Eight specialized engineering agents with typed contracts, system prompts, permission boundaries, and admin-controlled model routing."
+        description="Configure independent API tokens, role-specific AI models, fallback routing, system prompts, and tool boundaries for all eight specialized engineering agents."
         actions={<Badge variant="violet" dot>{agents.length} Registered Agents</Badge>}
       />
 
-      {loading ? (
+      {isAdmin && (
+        <div className="flex flex-wrap gap-2 border-b border-[#EDE6FF] pb-3">
+          <button
+            type="button"
+            onClick={() => setAdminView('gateway')}
+            className={
+              adminView === 'gateway'
+                ? 'inline-flex items-center gap-2 rounded-xl border border-[#C7AEFF] bg-[#EDE6FF] px-4 py-2 text-xs font-semibold text-[#17152C] cursor-pointer'
+                : 'inline-flex items-center gap-2 rounded-xl border border-transparent px-4 py-2 text-xs font-medium text-[#4C4866] hover:bg-[#FAF9FF] cursor-pointer'
+            }
+          >
+            <KeyRound className="h-3.5 w-3.5 text-[#6B44C9]" />
+            <span>Role Models &amp; API Tokens (8 Agents)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminView('specs')}
+            className={
+              adminView === 'specs'
+                ? 'inline-flex items-center gap-2 rounded-xl border border-[#C7AEFF] bg-[#EDE6FF] px-4 py-2 text-xs font-semibold text-[#17152C] cursor-pointer'
+                : 'inline-flex items-center gap-2 rounded-xl border border-transparent px-4 py-2 text-xs font-medium text-[#4C4866] hover:bg-[#FAF9FF] cursor-pointer'
+            }
+          >
+            <Wrench className="h-3.5 w-3.5 text-[#6B44C9]" />
+            <span>Role Tool Boundaries &amp; Contracts</span>
+          </button>
+        </div>
+      )}
+
+      {isAdmin && adminView === 'gateway' ? (
+        <AIProviderGatewayManager />
+      ) : loading ? (
         <LoadingState label="Loading agent registry..." />
       ) : error ? (
         <Card>
@@ -151,6 +184,14 @@ export default function AgentsPage() {
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1 text-[#787392]">
+                      <KeyRound className="h-3.5 w-3.5" /> API Token
+                    </span>
+                    <span className="font-mono text-[11px] font-medium text-[#4C4866]">
+                      {agent.credential_hint ? `${agent.credential_name ?? 'Key'} (${agent.credential_hint})` : 'Not set'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 text-[#787392]">
                       <ShieldCheck className="h-3.5 w-3.5" /> Retry / Timeout
                     </span>
                     <span className="font-medium text-[#17152C]">
@@ -176,15 +217,26 @@ export default function AgentsPage() {
                 </div>
 
                 {isAdmin && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full"
-                    leftIcon={<Settings2 className="h-3.5 w-3.5" />}
-                    onClick={() => openEdit(agent)}
-                  >
-                    Configure Agent
-                  </Button>
+                  <div className="grid grid-cols-1 gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      className="w-full"
+                      leftIcon={<KeyRound className="h-3.5 w-3.5" />}
+                      onClick={() => setAdminView('gateway')}
+                    >
+                      Configure API Token &amp; Model
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      leftIcon={<Settings2 className="h-3.5 w-3.5" />}
+                      onClick={() => openEdit(agent)}
+                    >
+                      Quick Edit Role Prompt
+                    </Button>
+                  </div>
                 )}
               </CardContent>
             </Card>

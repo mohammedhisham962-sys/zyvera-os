@@ -114,6 +114,7 @@ export function AIProviderGatewayManager() {
   const [agFallbackProvider, setAgFallbackProvider] = React.useState('');
   const [agFallbackModel, setAgFallbackModel] = React.useState('');
   const [agFallbackCredId, setAgFallbackCredId] = React.useState('');
+  const [agSystemPrompt, setAgSystemPrompt] = React.useState('');
   const [fetchedModels, setFetchedModels] = React.useState<string[]>([]);
   const [modelsDetail, setModelsDetail] = React.useState<string | null>(null);
   const [fetchingModels, setFetchingModels] = React.useState(false);
@@ -207,6 +208,7 @@ export function AIProviderGatewayManager() {
     setAgFallbackProvider(agent.fallback_provider_name ?? '');
     setAgFallbackModel(agent.fallback_model_name ?? '');
     setAgFallbackCredId(agent.fallback_credential_id ?? '');
+    setAgSystemPrompt(agent.system_prompt ?? '');
     setAgInlineKey('');
     setAgInlineCredName('');
     if (agent.credential_id) {
@@ -391,6 +393,9 @@ export function AIProviderGatewayManager() {
         request_timeout_seconds: Number(agTimeout),
         retry_limit: Number(agRetryLimit),
       };
+      if (agSystemPrompt.trim().length >= 20) {
+        payload.system_prompt = agSystemPrompt.trim();
+      }
 
       if (agCredMode === 'none') {
         payload.clear_credential = true;
@@ -687,7 +692,10 @@ export function AIProviderGatewayManager() {
                         </div>
                         <div>
                           <h3 className="text-sm font-bold text-[#17152C]">{agent.name}</h3>
-                          <p className="text-[11px] text-[#787392]">{agent.identifier}</p>
+                          <p className="text-[11px] font-medium text-[#6B44C9] truncate max-w-[165px]" title={agent.role_title}>
+                            {agent.role_title}
+                          </p>
+                          <p className="text-[10px] text-[#787392]">{agent.identifier}</p>
                         </div>
                       </div>
                       <Badge variant={agent.is_enabled ? 'success' : 'neutral'} dot>
@@ -1317,6 +1325,19 @@ export function AIProviderGatewayManager() {
             )}
           </div>
 
+            <div className="rounded-xl border border-[#E6DFFF] bg-[#FAF9FF] p-3.5 space-y-1.5">
+              <label className="block text-xs font-semibold text-[#17152C]">
+                Role Specialization Instructions (System Prompt)
+              </label>
+              <textarea
+                rows={4}
+                value={agSystemPrompt}
+                onChange={(e) => setAgSystemPrompt(e.target.value)}
+                placeholder="Role-specific engineering behavior, boundaries, and output expectations (min 20 characters)..."
+                className="w-full rounded-xl border border-[#E6DFFF] bg-white p-3 text-xs text-[#17152C] focus:border-[#9670E8] focus:outline-none"
+              />
+            </div>
+
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => setEditingAgent(null)}>
               Cancel
@@ -1440,6 +1461,19 @@ export function AIProviderGatewayManager() {
               })}
             </div>
           </div>
+
+            <div className="rounded-xl border border-[#E6DFFF] bg-[#FAF9FF] p-3.5 space-y-1.5">
+              <label className="block text-xs font-semibold text-[#17152C]">
+                Role Specialization Instructions (System Prompt)
+              </label>
+              <textarea
+                rows={4}
+                value={agSystemPrompt}
+                onChange={(e) => setAgSystemPrompt(e.target.value)}
+                placeholder="Role-specific engineering behavior, boundaries, and output expectations (min 20 characters)..."
+                className="w-full rounded-xl border border-[#E6DFFF] bg-white p-3 text-xs text-[#17152C] focus:border-[#9670E8] focus:outline-none"
+              />
+            </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => setCredModalOpen(false)}>
