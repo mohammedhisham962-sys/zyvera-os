@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.agents.checkpoint import is_native_langgraph_available, postgres_checkpointer
 from app.agents.orchestrator import resume_orchestration_after_clarification, start_ticket_orchestration
+from app.core.ai_provider import ProviderError
 from app.core.rbac import Permission, Role
 from app.db.session import get_db, set_rls_bypass
 from app.models.task_planning import (
@@ -272,6 +273,8 @@ async def trigger_ticket_orchestration(
             actor_permissions=ctx.permissions,
             auto_approve_plan=req.auto_approve_plan,
         )
+    except ProviderError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     loaded = (
@@ -364,6 +367,8 @@ async def resume_run_with_clarification(
             actor_permissions=ctx.permissions,
             clarification_answer=payload.clarification_answer,
         )
+    except ProviderError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
