@@ -247,6 +247,7 @@ export default function TicketsPage() {
 
   const handleCreateTicket = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (creating) return;
     setCreateError(null);
 
     if (title.trim().length < 3) {

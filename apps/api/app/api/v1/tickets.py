@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -89,16 +90,25 @@ async def _next_ticket_number(
     *,
     organization_id: uuid.UUID,
     project: Project,
+    min_seq: int = 1,
 ) -> str:
     prefix = project.project_key or "ZYV"
-    existing_count = (
+    existing_numbers = (
         await db.execute(
-            select(func.count())
-            .select_from(Ticket)
-            .where(Ticket.organization_id == organization_id)
+            select(Ticket.ticket_number).where(
+                Ticket.organization_id == organization_id,
+                Ticket.ticket_number.like(f"{prefix}-%"),
+            )
         )
-    ).scalar_one()
-    seq = int(existing_count) + 1
+    ).scalars().all()
+    max_seq = 0
+    prefix_dash = f"{prefix}-"
+    for num in existing_numbers:
+        if num.startswith(prefix_dash):
+            suffix = num[len(prefix_dash) :]
+            if suffix.isdigit():
+                max_seq = max(max_seq, int(suffix))
+    seq = max(max_seq + 1, min_seq)
     while True:
         candidate = f"{prefix}-{seq}"
         collision = (
@@ -612,28 +622,64 @@ async def create_ticket(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="A ticket with this ticket_number already exists in this organization.",
             )
-        ticket_number = payload.ticket_number
-    else:
-        ticket_number = await _next_ticket_number(
-            db,
+        ticket = Ticket(
             organization_id=ctx.organization.id,
-            project=project,
+            project_id=project.id,
+            ticket_number=payload.ticket_number,
+            title=payload.title,
+            description=payload.description,
+            ticket_type=payload.ticket_type,
+            priority=payload.priority,
+            status="SUBMITTED",
+            created_by=ctx.principal.user.id,
+            due_date=payload.due_date,
         )
-
-    ticket = Ticket(
-        organization_id=ctx.organization.id,
-        project_id=project.id,
-        ticket_number=ticket_number,
-        title=payload.title,
-        description=payload.description,
-        ticket_type=payload.ticket_type,
-        priority=payload.priority,
-        status="SUBMITTED",
-        created_by=ctx.principal.user.id,
-        due_date=payload.due_date,
-    )
-    db.add(ticket)
-    await db.flush()
+        try:
+            async with db.begin_nested():
+                db.add(ticket)
+                await db.flush()
+        except IntegrityError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A ticket with this ticket_number already exists in this organization.",
+            ) from exc
+    else:
+        ticket: Ticket | None = None
+        min_seq = 1
+        for attempt in range(5):
+            ticket_number = await _next_ticket_number(
+                db,
+                organization_id=ctx.organization.id,
+                project=project,
+                min_seq=min_seq,
+            )
+            candidate = Ticket(
+                organization_id=ctx.organization.id,
+                project_id=project.id,
+                ticket_number=ticket_number,
+                title=payload.title,
+                description=payload.description,
+                ticket_type=payload.ticket_type,
+                priority=payload.priority,
+                status="SUBMITTED",
+                created_by=ctx.principal.user.id,
+                due_date=payload.due_date,
+            )
+            try:
+                async with db.begin_nested():
+                    db.add(candidate)
+                    await db.flush()
+                ticket = candidate
+                break
+            except IntegrityError:
+                if attempt == 4:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Concurrent ticket number conflict. Please retry.",
+                    )
+                suffix = ticket_number.rsplit("-", 1)[-1]
+                min_seq = (int(suffix) + 1) if suffix.isdigit() else min_seq + 1
+        assert ticket is not None
 
     await record_audit_log(
         db,
