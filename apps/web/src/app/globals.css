@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  /* Zyvera Brand Palette */
+  --color-zyvera-bg: #FAF9FF;
+  --color-zyvera-surface: #FFFFFF;
+  --color-zyvera-secondary: #EDE6FF;
+  --color-zyvera-primary: #9670E8;
+  --color-zyvera-primary-hover: #8158DC;
+  --color-zyvera-soft: #C7AEFF;
+  --color-zyvera-ink: #17152C;
+  --color-zyvera-ink-muted: #4C4866;
+  --color-zyvera-ink-subtle: #787392;
+  --color-zyvera-border: #E6DFFF;
+  --color-zyvera-border-strong: #C7AEFF;
+
+  /* Typography */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #FAF9FF;
+    color: #17152C;
+  }
+
+  body {
+    background-color: #FAF9FF;
+    color: #17152C;
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+    color: #17152C;
+    letter-spacing: -0.025em;
+  }
+
+  :focus-visible {
+    outline: 2px solid #9670E8;
+    outline-offset: 2px;
+  }
+}
+
+/* Soft Aurora + Architectural Minimalism Surfaces */
+.bg-soft-aurora {
+  background-color: #FAF9FF;
+  background-image:
+    radial-gradient(60% 45% at 15% 10%, rgba(237, 230, 255, 0.75) 0%, rgba(250, 249, 255, 0) 70%),
+    radial-gradient(50% 40% at 85% 18%, rgba(199, 174, 255, 0.24) 0%, rgba(250, 249, 255, 0) 70%),
+    radial-gradient(45% 40% at 50% 90%, rgba(237, 230, 255, 0.45) 0%, rgba(250, 249, 255, 0) 75%);
+}
+
+.bg-architectural-grid {
+  background-size: 48px 48px;
+  background-image:
+    linear-gradient(to right, rgba(199, 174, 255, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(199, 174, 255, 0.16) 1px, transparent 1px);
+}
+
+.zyvera-card-shadow {
+  box-shadow:
+    0 1px 2px rgba(23, 21, 44, 0.04),
+    0 8px 24px -10px rgba(150, 112, 232, 0.12);
+}

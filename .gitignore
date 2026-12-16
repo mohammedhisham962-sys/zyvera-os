@@ -1,0 +1,82 @@
+# ==============================================================================
+# Zyvera OS — .gitignore (Next.js, Python/FastAPI, PostgreSQL, Sandboxes)
+# ==============================================================================
+
+# --- Environment & Secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+credentials*.json
+github-app-private-key*.pem
+
+# --- Node.js / Next.js ---
+node_modules/
+.next/
+.test-dist/
+out/
+dist/
+build/
+.turbo/
+.vercel/
+next-env.d.ts
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# --- Python / FastAPI / LangGraph ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.eggs/
+
+# --- PostgreSQL / Local Databases ---
+*.sql.bak
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+pgdata/
+postgres-data/
+
+# --- Agent Execution Sandboxes & Runtime Artifacts ---
+.sandboxes/
+sandboxes/
+workspaces/
+tmp/
+temp/
+*.log
+logs/
+
+# --- IDE / OS ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~

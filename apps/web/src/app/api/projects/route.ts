@@ -1,0 +1,12 @@
+import { proxyAuthorizedRequest } from '@/lib/auth/bff';
+
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const query = new URLSearchParams();
+  for (const key of ['organization_id', 'search', 'status', 'technology']) {
+    const val = searchParams.get(key)?.trim();
+    if (val) query.set(key, val);
+  }
+  const qs = query.toString();
+  return proxyAuthorizedRequest('GET', qs ? `/api/v1/projects?${qs}` : '/api/v1/projects');
+}

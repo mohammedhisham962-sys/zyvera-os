@@ -1,0 +1,74 @@
+# ==============================================================================
+# Zyvera OS — Render Blueprint Specification
+# Deploys PostgreSQL 17, FastAPI Backend (apps/api), and Next.js Frontend (apps/web)
+# ==============================================================================
+
+databases:
+  - name: zyvera-db
+    databaseName: zyvera_os
+    user: zyvera_app
+    plan: free
+    region: oregon
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. FastAPI Backend + AI Orchestrator
+  # ----------------------------------------------------------------------------
+  - type: web
+    name: zyvera-api
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: apps/api
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: bash start-render.sh
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.5"
+      - key: APP_ENV
+        value: production
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: zyvera-db
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: MASTER_ENCRYPTION_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SANDBOX_ROOT_DIR
+        value: /tmp/zyvera-sandboxes
+
+  # ----------------------------------------------------------------------------
+  # 2. Next.js Web Application (Website + Client & Admin Portals)
+  # ----------------------------------------------------------------------------
+  - type: web
+    name: zyvera-web
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: apps/web
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- -H 0.0.0.0 -p $PORT
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: zyvera-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: API_INTERNAL_URL
+        fromService:
+          type: web
+          name: zyvera-api
+          envVarKey: RENDER_EXTERNAL_URL
