@@ -723,3 +723,58 @@ async def test_persistent_jwt_revocation_survives_memory_clear(test_ctx) -> None
     )
     assert me_res.status_code == 401
     assert "revoked" in me_res.json()["detail"].lower()
+
+
+async def test_platform_super_admin_keeps_ticket_manage_even_with_client_admin_membership(
+    test_ctx,
+) -> None:
+    """Verify platform_role=SUPER_ADMIN overrides lower org membership in resolve_tenant_context."""
+    client: AsyncClient = test_ctx["client"]
+    reg = await _register_org(test_ctx, "dualrole")
+    org_id = reg["organization"]["id"]
+    user_id = uuid.UUID(reg["user"]["id"])
+    token = reg["access_token"]
+
+    proj_res = await client.post(
+        f"/api/v1/organizations/{org_id}/projects",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"name": "Dual Role Project"},
+    )
+    assert proj_res.status_code == 201
+    project_id = proj_res.json()["id"]
+
+    tkt_res = await client.post(
+        f"/api/v1/organizations/{org_id}/tickets",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "project_id": project_id,
+            "title": "Test Dual Role Ticket",
+            "description": "Verify SUPER_ADMIN can manage tickets inside own client org.",
+            "ticket_type": "FEATURE",
+            "priority": "MEDIUM",
+        },
+    )
+    assert tkt_res.status_code == 201
+    ticket_id = tkt_res.json()["id"]
+
+    # Ordinary CLIENT_ADMIN (platform_role=None) cannot start orchestration (requires ticket:manage)
+    denied = await client.post(
+        f"/api/v1/organizations/{org_id}/orchestration/tickets/{ticket_id}/run",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"auto_approve_plan": True},
+    )
+    assert denied.status_code == 403
+    assert "ticket:manage" in denied.json()["detail"]
+
+    # Promote user to platform SUPER_ADMIN while keeping CLIENT_ADMIN org membership
+    async with test_ctx["session_factory"]() as session:
+        user_row = (await session.execute(select(User).where(User.id == user_id))).scalar_one()
+        user_row.platform_role = Role.SUPER_ADMIN.value
+        await session.commit()
+
+    allowed_run = await client.post(
+        f"/api/v1/organizations/{org_id}/orchestration/tickets/{ticket_id}/run",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"auto_approve_plan": True},
+    )
+    assert allowed_run.status_code == 201

@@ -170,14 +170,14 @@ async def resolve_tenant_context(
     direct_membership = principal.membership_for_org(org_id)
     effective_role: Role | None = None
 
-    if direct_membership is not None:
-        effective_role = parse_role(direct_membership.role)
-    elif principal.has_global_role(Role.SUPER_ADMIN):
+    if principal.has_global_role(Role.SUPER_ADMIN):
         effective_role = Role.SUPER_ADMIN
     elif principal.has_global_role(Role.ADMIN):
         # ADMIN has explicit agency operations capability across client orgs,
         # never crossing into SUPER_ADMIN-only privileges.
         effective_role = Role.ADMIN
+    elif direct_membership is not None:
+        effective_role = parse_role(direct_membership.role)
     else:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
