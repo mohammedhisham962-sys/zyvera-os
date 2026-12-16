@@ -41,6 +41,8 @@ if _is_vercel_serverless:
 else:
     _engine_kwargs["pool_size"] = _settings.db_pool_size
     _engine_kwargs["max_overflow"] = _settings.db_max_overflow
+if (_is_vercel_serverless or "-pooler." in _settings.database_url) and "psycopg" in _settings.database_url:
+    _engine_kwargs["connect_args"] = {"prepare_threshold": None}
 
 async_engine: AsyncEngine = create_async_engine(_settings.database_url, **_engine_kwargs)
 
