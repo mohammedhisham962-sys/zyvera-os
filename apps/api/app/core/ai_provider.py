@@ -56,6 +56,7 @@ SUPPORTED_PROVIDERS = frozenset(
         "openai",
         "openrouter",
         "anthropic",
+        "nvidia",
         "ollama",
         "openai_compatible",
     }
@@ -1015,6 +1016,14 @@ def build_provider_instance(
             model=model or "claude-3-5-haiku-latest",
             api_key=api_key if not allow_env_fallback else (api_key or settings.anthropic_api_key),
             base_url=validated_url,
+            max_calls_per_minute=max_calls_per_minute,
+        )
+    if name == "nvidia":
+        return OpenAICompatibleProvider(
+            name="nvidia",
+            model=model or "nvidia/nemotron-3.5-lightning-30b-a3b",
+            base_url=validated_url or "https://integrate.api.nvidia.com/v1",
+            api_key=api_key if not allow_env_fallback else (api_key or settings.nvidia_api_key),
             max_calls_per_minute=max_calls_per_minute,
         )
     if name == "ollama":

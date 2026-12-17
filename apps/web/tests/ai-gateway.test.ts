@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'node:test';
 import { ApiClient, ApiError } from '../src/lib/api/client';
 import {
   AI_PROVIDER_OPTIONS,
+  NVIDIA_ROLE_MODELS,
   credentialsForProvider,
   formatAgentCredentialBadge,
   formatConnectionStatus,
@@ -232,5 +233,12 @@ describe('AI Gateway Helpers', () => {
         ),
       (err: unknown) => err instanceof ApiError && err.status === 403
     );
+  });
+
+  it('includes NVIDIA NIM (Free API) provider and role-specific model presets for all 8 agents', () => {
+    const nvidiaOpt = AI_PROVIDER_OPTIONS.find((p) => p.value === 'nvidia');
+    assert.ok(nvidiaOpt, 'Missing nvidia provider option');
+    assert.equal(nvidiaOpt.defaultBaseUrl, 'https://integrate.api.nvidia.com/v1');
+    assert.equal(Object.keys(NVIDIA_ROLE_MODELS).length, 8);
   });
 });

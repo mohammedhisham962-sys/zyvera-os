@@ -41,6 +41,7 @@ import {
 } from '@/components/ui';
 import {
   AI_PROVIDER_OPTIONS,
+  NVIDIA_ROLE_MODELS,
   credentialsForProvider,
   formatAgentCredentialBadge,
   formatConnectionStatus,
@@ -141,6 +142,7 @@ export function AIProviderGatewayManager() {
   // Credential delete confirmation modal
   const [deletingCred, setDeletingCred] = React.useState<AICredentialDto | null>(null);
   const [deletingBusy, setDeletingBusy] = React.useState(false);
+  const [applyingNvidiaPreset, setApplyingNvidiaPreset] = React.useState(false);
 
   const [reloadTick, setReloadTick] = React.useState(0);
 
@@ -230,7 +232,11 @@ export function AIProviderGatewayManager() {
     setAgProvider(nextProvider);
     const provCatalog = providers.find((p) => p.provider_name === nextProvider);
     setFetchedModels(provCatalog?.available_models ?? []);
-    setAgModel(provCatalog?.default_model ?? '');
+    const nvidiaRoleDefault =
+      nextProvider === 'nvidia' && editingAgent
+        ? NVIDIA_ROLE_MODELS[editingAgent.agent_type]
+        : undefined;
+    setAgModel(nvidiaRoleDefault ?? provCatalog?.default_model ?? '');
     setAgBaseUrl('');
     const matchingCreds = credentialsForProvider(credentials, nextProvider);
     if (matchingCreds.length > 0) {
@@ -358,6 +364,41 @@ export function AIProviderGatewayManager() {
       await loadGatewayData();
     } finally {
       setTestingAgent(null);
+    }
+  };
+
+  const handleApplyNvidiaRolePreset = async (credId: string) => {
+    setApplyingNvidiaPreset(true);
+    setBanner(null);
+    try {
+      const results = await Promise.all(
+        agents.map((ag) =>
+          fetch(`/api/agents/${encodeURIComponent(ag.agent_type)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider_name: 'nvidia',
+              model_name: NVIDIA_ROLE_MODELS[ag.agent_type] ?? 'nvidia/nemotron-3.5-lightning-30b-a3b',
+              credential_id: credId,
+            }),
+          })
+        )
+      );
+      const failed = results.find((r) => !r.ok);
+      if (failed) {
+        const body = (await failed.json().catch(() => null)) as { detail?: string } | null;
+        setBanner({ type: 'error', text: body?.detail ?? 'Failed to assign NVIDIA NIM preset to one or more agents.' });
+        return;
+      }
+      setBanner({
+        type: 'success',
+        text: 'Assigned role-matched NVIDIA NIM Free models and credential to all 8 agents.',
+      });
+      await loadGatewayData();
+    } catch {
+      setBanner({ type: 'error', text: 'Network error applying NVIDIA NIM preset.' });
+    } finally {
+      setApplyingNvidiaPreset(false);
     }
   };
 
@@ -675,7 +716,27 @@ export function AIProviderGatewayManager() {
         </div>
 
         {/* Section B: Eight Individual Agent Configuration Cards */}
-        {tab === 'agents' && (
+        {tab === 'agents' && (() => {
+          const sharedNvidiaCreds = credentialsForProvider(credentials, 'nvidia');
+          return (
+          <div className="space-y-4">
+            {sharedNvidiaCreds.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C7AEFF] bg-[#EDE6FF]/45 px-4 py-3 text-xs text-[#17152C]">
+                <span>
+                  Active <strong>NVIDIA NIM (Free)</strong> credential detected ({sharedNvidiaCreds[0].name}). You can assign role-matched NVIDIA models to all 8 agents in one click or customize each card individually.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  loading={applyingNvidiaPreset}
+                  leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                  onClick={() => void handleApplyNvidiaRolePreset(sharedNvidiaCreds[0].id)}
+                >
+                  Apply NVIDIA Role Models to All 8
+                </Button>
+              </div>
+            ) : null}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
             {agents.map((agent) => {
               const statusMeta = formatConnectionStatus(agent.last_connection_status);
@@ -784,7 +845,9 @@ export function AIProviderGatewayManager() {
               );
             })}
           </div>
-        )}
+          </div>
+          );
+        })()}
 
         {/* Section D: Credential Vault (Independent & Shared Credentials) */}
         {tab === 'credentials' && (

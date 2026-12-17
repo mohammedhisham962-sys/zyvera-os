@@ -13,10 +13,22 @@ export const AI_PROVIDER_OPTIONS: ProviderOption[] = [
   { value: 'openai', label: 'OpenAI', requiresApiKey: true, defaultBaseUrl: 'https://api.openai.com/v1' },
   { value: 'openrouter', label: 'OpenRouter', requiresApiKey: true, defaultBaseUrl: 'https://openrouter.ai/api/v1' },
   { value: 'anthropic', label: 'Anthropic', requiresApiKey: true, defaultBaseUrl: 'https://api.anthropic.com/v1' },
+  { value: 'nvidia', label: 'NVIDIA NIM (Free API)', requiresApiKey: true, defaultBaseUrl: 'https://integrate.api.nvidia.com/v1' },
   { value: 'ollama', label: 'Ollama (Local)', requiresApiKey: false, defaultBaseUrl: 'http://localhost:11434' },
   { value: 'openai_compatible', label: 'Generic OpenAI-Compatible', requiresApiKey: false, defaultBaseUrl: '' },
   { value: 'mock', label: 'Deterministic Mock (Dev/Test)', requiresApiKey: false, defaultBaseUrl: '' },
 ];
+
+export const NVIDIA_ROLE_MODELS: Record<string, string> = {
+  project_manager: 'nvidia/nemotron-3-ultra-550b-a55b',
+  ui_ux_designer: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+  frontend_developer: 'qwen/qwen4-35b-a3b',
+  backend_developer: 'moonshotai/kimi-k3.1-pro',
+  database_engineer: 'nvidia/nemotron-3-ultra-550b-a55b',
+  qa_engineer: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+  security_engineer: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+  devops_engineer: 'minimaxai/minimax-m3.1-flash',
+};
 
 export type StatusBadgeVariant = 'success' | 'danger' | 'warning' | 'neutral' | 'violet';
 

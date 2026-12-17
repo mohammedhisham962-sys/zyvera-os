@@ -118,6 +118,7 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openrouter_api_key: str | None = None
     anthropic_api_key: str | None = None
+    nvidia_api_key: str | None = None
     ollama_base_url: str = "http://localhost:11434"
     openai_compatible_base_url: str | None = None
     openai_compatible_api_key: str | None = None

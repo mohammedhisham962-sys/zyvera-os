@@ -271,7 +271,7 @@ export default function AgentsPage() {
               >
                 {(providers.length > 0
                   ? providers.map((p) => p.provider_name)
-                  : ['mock', 'gemini', 'groq', 'openrouter', 'openai', 'anthropic', 'ollama']
+                  : ['mock', 'gemini', 'groq', 'openrouter', 'openai', 'anthropic', 'nvidia', 'ollama']
                 ).map((name) => (
                   <option key={name} value={name}>
                     {name}
