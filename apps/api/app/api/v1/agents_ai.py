@@ -684,7 +684,7 @@ async def test_agent_connection(
         credential_id=body.credential_id if body.credential_id is not None else row.credential_id,
         raw_api_key=body.api_key,
         base_url=body.custom_base_url if body.custom_base_url is not None else row.custom_base_url,
-        timeout_seconds=float(body.request_timeout_seconds or row.request_timeout_seconds or 15),
+        timeout_seconds=min(45.0, float(body.request_timeout_seconds or row.request_timeout_seconds or 15)),
         tested_by=principal.user.id,
         organization_id=principal.memberships[0].organization_id if principal.memberships else None,
         agent_type=row.agent_type,

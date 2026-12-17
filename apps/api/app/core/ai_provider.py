@@ -258,7 +258,7 @@ class AIProvider(ABC):
                     system_prompt="You are a concise verification responder. Reply with OK.",
                     model=self.model,
                     temperature=0.0,
-                    max_tokens=64,
+                    max_tokens=512,
                     timeout_seconds=timeout_seconds,
                     metadata={"connection_test": True},
                 )
@@ -647,11 +647,17 @@ class OpenAICompatibleProvider(AIProvider):
         if res.status_code in {401, 403}:
             raise ProviderAuthenticationError(f"Provider '{self.name}' rejected credentials ({res.status_code}).")
         if res.status_code == 404:
-            raise ProviderModelNotFoundError(f"Model '{model_id}' not found on provider '{self.name}'.")
+            detail = _redact_secrets(res.text or "").strip()[:180]
+            raise ProviderModelNotFoundError(
+                f"Model '{model_id}' not found on provider '{self.name}'{f': {detail}' if detail else '.'}"
+            )
         if res.status_code == 429:
             raise ProviderQuotaError(f"Provider '{self.name}' rate limit exceeded.")
         if res.status_code == 400:
-            raise ProviderModelNotFoundError(f"Provider '{self.name}' rejected model or parameters (400).")
+            detail = _redact_secrets(res.text or "").strip()[:180]
+            raise ProviderModelNotFoundError(
+                f"Provider '{self.name}' rejected model or parameters (400){f': {detail}' if detail else '.'}"
+            )
         if res.status_code >= 400:
             raise ProviderUnavailableError(f"Provider '{self.name}' returned HTTP {res.status_code}.")
 
@@ -664,6 +670,8 @@ class OpenAICompatibleProvider(AIProvider):
                 raise ProviderModelNotFoundError(f"Provider '{self.name}' returned no completion choices.")
             msg = choices[0].get("message") if isinstance(choices[0], dict) else None
             content_val = msg.get("content") if isinstance(msg, dict) else None
+            if (not content_val or not str(content_val).strip()) and isinstance(msg, dict):
+                content_val = msg.get("reasoning_content") or msg.get("reasoning")
             if not content_val or not str(content_val).strip():
                 raise ProviderModelNotFoundError(f"Provider '{self.name}' returned empty completion content.")
             content = str(content_val)

@@ -15,6 +15,8 @@ export async function POST(
   return proxyAuthorizedRequest(
     'POST',
     `/api/v1/agents/${encodeURIComponent(agentType)}/test-inference`,
-    body
+    body,
+    200,
+    60_000
   );
 }

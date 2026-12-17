@@ -12,6 +12,6 @@ export async function POST(
     `/api/v1/organizations/${encodeURIComponent(id)}/orchestration/tickets/${encodeURIComponent(ticketId)}/run`,
     body,
     201,
-    30_000
+    240_000
   );
 }

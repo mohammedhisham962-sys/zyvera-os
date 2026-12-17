@@ -15,6 +15,8 @@ export async function POST(
   return proxyAuthorizedRequest(
     'POST',
     `/api/v1/ai-providers/${encodeURIComponent(name)}/test`,
-    body
+    body,
+    200,
+    60_000
   );
 }

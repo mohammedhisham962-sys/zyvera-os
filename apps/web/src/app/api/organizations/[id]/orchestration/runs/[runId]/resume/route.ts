@@ -12,6 +12,6 @@ export async function POST(
     `/api/v1/organizations/${encodeURIComponent(id)}/orchestration/runs/${encodeURIComponent(runId)}/resume`,
     parsed.data,
     200,
-    30_000
+    240_000
   );
 }
