@@ -69,23 +69,98 @@ class AgentTaskOutput(BaseModel):
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+def _strip_trailing_commas(text: str) -> str:
+    """Remove trailing commas before closing braces/brackets outside strict JSON."""
+    return re.sub(r",(\s*[}\]])", r"\1", text)
+
+
+def _decode_largest_json_dict(text: str) -> dict[str, Any] | None:
+    """Scan `{` positions with `JSONDecoder.raw_decode` and return the richest top-level dict."""
+    decoder = json.JSONDecoder()
+    best: dict[str, Any] | None = None
+    best_score = (-1, -1)
+    top_level_keys = (
+        "subtasks",
+        "files",
+        "summary",
+        "needs_clarification",
+        "recommendation",
+        "rollback_plan",
+        "layout",
+        "tokens",
+        "notes",
+    )
+    has_outer_envelope = any(f'"{k}"' in text for k in ("summary", "subtasks", "files"))
+    for variant in (text, _strip_trailing_commas(text)):
+        for match in re.finditer(r"\{", variant):
+            try:
+                obj, end_idx = decoder.raw_decode(variant, match.start())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict):
+                key_bonus = sum(1 for k in top_level_keys if k in obj)
+                if has_outer_envelope and key_bonus == 0:
+                    # Skip nested items (e.g. an inner subtask dict inside a truncated outer object).
+                    continue
+                score = (key_bonus, end_idx - match.start())
+                if score > best_score:
+                    best = obj
+                    best_score = score
+    return best
+
+
 def _extract_json_object(raw: str) -> dict[str, Any]:
-    """Parse JSON object from model text output, tolerating fenced markdown blocks."""
+    """Parse JSON object from model text output without crashing on LLM formatting quirks."""
     cleaned = raw.strip()
+    candidates: list[str] = []
+    fenced_blocks = re.findall(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, re.IGNORECASE)
+    candidates.extend(block.strip() for block in fenced_blocks if block.strip())
     if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
-    try:
-        parsed = json.loads(cleaned)
-        if isinstance(parsed, dict):
-            return parsed
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-    if match:
-        parsed = json.loads(match.group(0))
-        if isinstance(parsed, dict):
-            return parsed
+        stripped_fence = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        stripped_fence = re.sub(r"\s*```$", "", stripped_fence).strip()
+        if stripped_fence:
+            candidates.append(stripped_fence)
+    candidates.append(cleaned)
+
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+        decoded = _decode_largest_json_dict(candidate)
+        if decoded is not None:
+            return decoded
+
+    # Salvage partial top-level fields / complete subtask objects if output was truncated at max_tokens.
+    salvaged: dict[str, Any] = {}
+    summary_match = re.search(r'"summary"\s*:\s*"((?:[^"\\]|\\.)*)"', cleaned)
+    if summary_match:
+        try:
+            salvaged["summary"] = json.loads(f'"{summary_match.group(1)}"')
+        except json.JSONDecodeError:
+            salvaged["summary"] = summary_match.group(1)
+    if '"needs_clarification": true' in cleaned.lower():
+        salvaged["needs_clarification"] = True
+    subtasks_pos = cleaned.find('"subtasks"')
+    if subtasks_pos != -1:
+        decoder = json.JSONDecoder()
+        arr_start = cleaned.find("[", subtasks_pos)
+        if arr_start != -1:
+            items: list[dict[str, Any]] = []
+            for m in re.finditer(r"\{", cleaned[arr_start + 1 :]):
+                try:
+                    obj, _ = decoder.raw_decode(cleaned[arr_start + 1 :], m.start())
+                    if isinstance(obj, dict) and "title" in obj:
+                        items.append(obj)
+                except json.JSONDecodeError:
+                    continue
+            if items:
+                salvaged["subtasks"] = items
+    if salvaged:
+        salvaged.setdefault("summary", cleaned[:1000])
+        return salvaged
     return {"summary": cleaned[:1000]}
 
 
@@ -279,12 +354,13 @@ class ProjectManagerAgent(BaseSpecializedAgent):
         project_ctx = await tools.invoke("read_project", subtask_id=task_input.task_id, project_id=str(task_input.project_id))
         repo_tree = await tools.invoke("inspect_repo_tree", subtask_id=task_input.task_id)
         prompt = (
-            "Produce a JSON project plan for this ticket.\n"
+            "Produce a concise, valid JSON project plan object ONLY (no markdown prose or comments).\n"
             f"Ticket: {json.dumps(ticket_ctx)}\n"
             f"Project: {json.dumps(project_ctx)}\n"
             f"Repository Files ({len(repo_tree)}): {json.dumps(repo_tree[:40])}\n"
             f"Requirement: {task_input.requirement_context}\n"
-            "Return JSON with needs_clarification, clarification_questions, ticket_classification, complexity, summary, assumptions, risks, and subtasks."
+            "Return strictly valid JSON with keys: needs_clarification (bool), clarification_questions (list), "
+            "ticket_classification, complexity, summary, assumptions (max 3), risks (max 3), and subtasks (max 6)."
         )
         resp, meta = await self._invoke_model_with_meta(db, definition=definition, task_input=task_input, prompt=prompt)
         parsed = _extract_json_object(resp.content)
