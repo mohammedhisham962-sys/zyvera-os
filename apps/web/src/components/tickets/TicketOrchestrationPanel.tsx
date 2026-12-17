@@ -160,10 +160,13 @@ export function TicketOrchestrationPanel({
     }
   };
 
+  const isClarificationPaused = (status?: string | null) =>
+    status === 'needs_clarification' || status === 'awaiting_clarification';
+
   const statusBadge = (status: string) => {
     if (status === 'completed' || status === 'awaiting_approval') return 'success';
     if (status === 'failed') return 'danger';
-    if (status === 'awaiting_clarification') return 'warning';
+    if (isClarificationPaused(status)) return 'warning';
     return 'violet';
   };
 
@@ -299,12 +302,15 @@ export function TicketOrchestrationPanel({
               </div>
             )}
 
-            {detail.status === 'awaiting_clarification' && detail.clarification_question && (
+            {isClarificationPaused(detail.status) && (
               <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-3">
                 <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#92400E]">
                   Agent Clarification Required (Paused at Checkpoint)
                 </p>
-                <p className="text-sm text-[#78350F]">{detail.clarification_question}</p>
+                <p className="text-sm text-[#78350F]">
+                  {detail.clarification_question ??
+                    'Provide additional details about the target repository or requirements to resume.'}
+                </p>
                 <form onSubmit={handleResumeClarification} className="space-y-2">
                   <textarea
                     rows={2}

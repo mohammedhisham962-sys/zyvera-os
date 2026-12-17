@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -17,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Coroutine
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -47,6 +48,125 @@ from app.services.notifications import notify_organization_roles
 from app.services.ticket_workflow import apply_transition
 
 NodeHandler = Callable[["GraphRuntimeContext"], Coroutine[Any, Any, str]]
+
+_AGENT_TYPE_ALIASES: dict[str, str] = {
+    "project_manager": AgentType.PROJECT_MANAGER.value,
+    "project manager": AgentType.PROJECT_MANAGER.value,
+    "pm": AgentType.PROJECT_MANAGER.value,
+    "ui_ux_designer": AgentType.UI_UX_DESIGNER.value,
+    "ui/ux designer": AgentType.UI_UX_DESIGNER.value,
+    "ui_ux": AgentType.UI_UX_DESIGNER.value,
+    "ui/ux": AgentType.UI_UX_DESIGNER.value,
+    "uiux": AgentType.UI_UX_DESIGNER.value,
+    "designer": AgentType.UI_UX_DESIGNER.value,
+    "ui_designer": AgentType.UI_UX_DESIGNER.value,
+    "ux_designer": AgentType.UI_UX_DESIGNER.value,
+    "frontend_developer": AgentType.FRONTEND_DEVELOPER.value,
+    "frontend developer": AgentType.FRONTEND_DEVELOPER.value,
+    "frontend": AgentType.FRONTEND_DEVELOPER.value,
+    "frontend_engineer": AgentType.FRONTEND_DEVELOPER.value,
+    "ui_developer": AgentType.FRONTEND_DEVELOPER.value,
+    "backend_developer": AgentType.BACKEND_DEVELOPER.value,
+    "backend developer": AgentType.BACKEND_DEVELOPER.value,
+    "backend": AgentType.BACKEND_DEVELOPER.value,
+    "backend_engineer": AgentType.BACKEND_DEVELOPER.value,
+    "api_developer": AgentType.BACKEND_DEVELOPER.value,
+    "database_engineer": AgentType.DATABASE_ENGINEER.value,
+    "database engineer": AgentType.DATABASE_ENGINEER.value,
+    "database": AgentType.DATABASE_ENGINEER.value,
+    "db_engineer": AgentType.DATABASE_ENGINEER.value,
+    "dba": AgentType.DATABASE_ENGINEER.value,
+    "qa_engineer": AgentType.QA_ENGINEER.value,
+    "qa engineer": AgentType.QA_ENGINEER.value,
+    "qa": AgentType.QA_ENGINEER.value,
+    "tester": AgentType.QA_ENGINEER.value,
+    "quality_assurance": AgentType.QA_ENGINEER.value,
+    "security_engineer": AgentType.SECURITY_ENGINEER.value,
+    "security engineer": AgentType.SECURITY_ENGINEER.value,
+    "security": AgentType.SECURITY_ENGINEER.value,
+    "sec_engineer": AgentType.SECURITY_ENGINEER.value,
+    "appsec": AgentType.SECURITY_ENGINEER.value,
+    "devops_engineer": AgentType.DEVOPS_ENGINEER.value,
+    "devops engineer": AgentType.DEVOPS_ENGINEER.value,
+    "devops": AgentType.DEVOPS_ENGINEER.value,
+    "release_engineer": AgentType.DEVOPS_ENGINEER.value,
+    "sre": AgentType.DEVOPS_ENGINEER.value,
+}
+
+
+def _normalize_agent_type(raw_agent: Any) -> str:
+    """Resolve varied LLM agent labels/aliases into canonical AgentType values."""
+    text = str(raw_agent or "").strip().lower()
+    if text in _AGENT_TYPE_ALIASES:
+        return _AGENT_TYPE_ALIASES[text]
+    slug = re.sub(r"[\s/\-]+", "_", text).strip("_")
+    if slug in _AGENT_TYPE_ALIASES:
+        return _AGENT_TYPE_ALIASES[slug]
+    for candidate in AgentType:
+        if candidate.value in slug:
+            return candidate.value
+    return AgentType.BACKEND_DEVELOPER.value
+
+
+def _safe_estimated_minutes(raw_value: Any) -> int:
+    if isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
+        return max(5, min(480, int(raw_value)))
+    match = re.search(r"\d+", str(raw_value or ""))
+    if match:
+        return max(5, min(480, int(match.group(0))))
+    return 45
+
+
+def _coerce_str_list(raw_value: Any) -> list[str]:
+    if raw_value is None:
+        return []
+    if isinstance(raw_value, str):
+        stripped = raw_value.strip()
+        return [stripped] if stripped else []
+    if isinstance(raw_value, list):
+        return [str(item) for item in raw_value if item is not None and str(item).strip()]
+    return [str(raw_value)]
+
+
+async def _materialize_run_workspace(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    project_id: uuid.UUID,
+    ticket: Ticket,
+    run_id: uuid.UUID,
+) -> tuple[Path, str]:
+    """Create or rehydrate an isolated task workspace directory from repository settings."""
+    repo_cfg = (
+        await db.execute(
+            select(ProjectRepoConfig).where(
+                ProjectRepoConfig.organization_id == organization_id,
+                ProjectRepoConfig.project_id == project_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    remote_clone_url: str | None = None
+    remote_token: str | None = None
+    if repo_cfg and not repo_cfg.local_repo_path:
+        if repo_cfg.repo_owner and repo_cfg.repo_name:
+            remote_clone_url = f"https://github.com/{repo_cfg.repo_owner}/{repo_cfg.repo_name}.git"
+        elif ticket.project.repository_url:
+            remote_clone_url = ticket.project.repository_url
+        if repo_cfg.auth_mode != "mock" and repo_cfg.encrypted_token:
+            remote_token = decrypt_secret(repo_cfg.encrypted_token)
+
+    return workspace_engine.create_isolated_workspace(
+        organization_id=organization_id,
+        project_id=project_id,
+        ticket_id=ticket.id,
+        ticket_number=ticket.ticket_number,
+        run_id=run_id,
+        source_local_repo=repo_cfg.local_repo_path if repo_cfg else None,
+        remote_clone_url=remote_clone_url,
+        remote_token=remote_token,
+        default_branch=(repo_cfg.default_branch if repo_cfg else ticket.project.default_branch) or "main",
+    )
 
 
 @dataclass
@@ -210,35 +330,12 @@ async def _execute_subtask(
 
 
 async def _node_receive_ticket_event(ctx: GraphRuntimeContext) -> str:
-    repo_cfg = (
-        await ctx.db.execute(
-            select(ProjectRepoConfig).where(
-                ProjectRepoConfig.organization_id == ctx.run.organization_id,
-                ProjectRepoConfig.project_id == ctx.run.project_id,
-            )
-        )
-    ).scalar_one_or_none()
-
-    remote_clone_url: str | None = None
-    remote_token: str | None = None
-    if repo_cfg and not repo_cfg.local_repo_path:
-        if repo_cfg.repo_owner and repo_cfg.repo_name:
-            remote_clone_url = f"https://github.com/{repo_cfg.repo_owner}/{repo_cfg.repo_name}.git"
-        elif ctx.ticket.project.repository_url:
-            remote_clone_url = ctx.ticket.project.repository_url
-        if repo_cfg.auth_mode != "mock" and repo_cfg.encrypted_token:
-            remote_token = decrypt_secret(repo_cfg.encrypted_token)
-
-    workspace_dir, branch_name = workspace_engine.create_isolated_workspace(
+    workspace_dir, branch_name = await _materialize_run_workspace(
+        ctx.db,
         organization_id=ctx.run.organization_id,
         project_id=ctx.run.project_id,
-        ticket_id=ctx.ticket.id,
-        ticket_number=ctx.ticket.ticket_number,
+        ticket=ctx.ticket,
         run_id=ctx.run.id,
-        source_local_repo=repo_cfg.local_repo_path if repo_cfg else None,
-        remote_clone_url=remote_clone_url,
-        remote_token=remote_token,
-        default_branch=(repo_cfg.default_branch if repo_cfg else ctx.ticket.project.default_branch) or "main",
     )
     ctx.workspace_dir = workspace_dir
     ws = TaskWorkspace(
@@ -279,11 +376,18 @@ async def _node_plan_ticket(ctx: GraphRuntimeContext) -> str:
         status=ExecutionStatus.PENDING.value,
     )
     # Create plan container first so FK on subtasks is valid
+    existing_max_version = (
+        await ctx.db.execute(
+            select(func.coalesce(func.max(ExecutionPlan.version), 0)).where(
+                ExecutionPlan.orchestration_run_id == ctx.run.id
+            )
+        )
+    ).scalar_one()
     plan_record = ExecutionPlan(
         organization_id=ctx.run.organization_id,
         orchestration_run_id=ctx.run.id,
         ticket_id=ctx.ticket.id,
-        version=1,
+        version=int(existing_max_version or 0) + 1,
         plan_hash="pending",
         needs_clarification=False,
         plan_summary="Pending Project Manager analysis.",
@@ -344,18 +448,28 @@ async def _node_plan_ticket(ctx: GraphRuntimeContext) -> str:
         return "__END__"
 
     raw_subtasks = details.get("subtasks") or []
+    if isinstance(raw_subtasks, dict):
+        raw_subtasks = [raw_subtasks]
+    elif not isinstance(raw_subtasks, list):
+        raw_subtasks = []
+
     created_subtasks: list[Subtask] = []
-    for idx, st in enumerate(raw_subtasks, start=1):
-        agent_val = str(st.get("agent", AgentType.BACKEND_DEVELOPER.value))
+    for idx, raw_item in enumerate(raw_subtasks, start=1):
+        st = {"title": raw_item} if isinstance(raw_item, str) else raw_item
+        if not isinstance(st, dict):
+            continue
+        agent_val = _normalize_agent_type(
+            st.get("agent") or st.get("agent_type") or st.get("role") or st.get("assignee")
+        )
         subtask = Subtask(
             organization_id=ctx.run.organization_id,
             plan_id=plan_record.id,
             sequence_order=idx,
-            title=str(st.get("title", f"Step {idx}"))[:255],
+            title=str(st.get("title") or f"Step {idx}")[:255],
             agent_type=agent_val,
-            depends_on=[str(d) for d in (st.get("depends_on") or [])],
-            acceptance_criteria=[str(c) for c in (st.get("acceptance_criteria") or [])],
-            estimated_minutes=int(st.get("estimated_minutes", 45)),
+            depends_on=_coerce_str_list(st.get("depends_on")),
+            acceptance_criteria=_coerce_str_list(st.get("acceptance_criteria")),
+            estimated_minutes=_safe_estimated_minutes(st.get("estimated_minutes")),
             status=ExecutionStatus.PENDING.value,
         )
         ctx.db.add(subtask)
@@ -924,6 +1038,18 @@ async def resume_orchestration_after_clarification(
     ws_record = (
         await db.execute(select(TaskWorkspace).where(TaskWorkspace.orchestration_run_id == run.id))
     ).scalar_one_or_none()
+    if ws_dir is None or not ws_dir.exists():
+        ws_dir, new_branch = await _materialize_run_workspace(
+            db,
+            organization_id=organization_id,
+            project_id=run.project_id,
+            ticket=ticket,
+            run_id=run.id,
+        )
+        if ws_record is not None:
+            ws_record.workspace_path = str(ws_dir)
+            if not ws_record.branch_name:
+                ws_record.branch_name = new_branch
 
     if ticket.status == "AWAITING_CLARIFICATION":
         await apply_transition(

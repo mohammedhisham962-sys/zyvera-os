@@ -135,6 +135,10 @@ function formatDuration(startIso?: string | null, endIso?: string | null): strin
   return `${hrs}h ${remMins}m`;
 }
 
+function isClarificationStatus(status?: string | null): boolean {
+  return status === 'needs_clarification' || status === 'awaiting_clarification';
+}
+
 function humanStatus(status: string): string {
   return status.replaceAll('_', ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
@@ -179,9 +183,14 @@ function computeStageState(
     stageEvents[stageEvents.length - 1]?.occurred_at ??
     null;
 
-  const hasCompletedAssignment = stageAssignments.some((a) => a.status === 'completed');
+  const hasCompletedAssignment = stageAssignments.some(
+    (a) => a.status === 'completed' || a.status === 'awaiting_approval'
+  );
   const hasRunningAssignment = stageAssignments.some((a) => a.status === 'running');
-  const hasCompletedSubtask = stageSubtasks.some((s) => s.status === 'completed');
+  const hasCompletedSubtask = stageSubtasks.some(
+    (s) => s.status === 'completed' || s.status === 'awaiting_approval'
+  );
+  const awaitingClarification = isClarificationStatus(detail.status);
 
   const node = detail.current_node.toLowerCase();
   const matchesCurrentNode =
@@ -208,10 +217,13 @@ function computeStageState(
     stageEvents.some((e) => e.event_type.includes('completed'))
   ) {
     state = 'completed';
-  } else if (stageSubtasks.length > 0 || detail.status === 'awaiting_clarification') {
-    state = stage.agentType === 'project_manager' && detail.status === 'awaiting_clarification'
-      ? 'in_progress'
-      : 'pending';
+  } else if (
+    stage.agentType === 'project_manager' &&
+    awaitingClarification
+  ) {
+    state = 'in_progress';
+  } else if (stageSubtasks.length > 0 || awaitingClarification) {
+    state = awaitingClarification ? 'waiting' : 'pending';
   } else if (detail.status === 'completed' || detail.status === 'awaiting_approval') {
     state = stageAssignments.length > 0 ? 'completed' : 'waiting';
   }
@@ -515,7 +527,9 @@ export default function AIPipelinePage() {
 
   const totalTasks = selectedDetail?.subtasks.length ?? 0;
   const completedTasks =
-    selectedDetail?.subtasks.filter((s) => s.status === 'completed').length ?? 0;
+    selectedDetail?.subtasks.filter(
+      (s) => s.status === 'completed' || s.status === 'awaiting_approval'
+    ).length ?? 0;
   const tasksPercent =
     totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
@@ -543,7 +557,7 @@ export default function AIPipelinePage() {
     (s) => s.agent_type === selectedStageSpec.agentType
   );
   const selectedAgentCompletedCount = selectedAgentSubtasks.filter(
-    (s) => s.status === 'completed'
+    (s) => s.status === 'completed' || s.status === 'awaiting_approval'
   ).length;
   const selectedAgentProgress =
     selectedAgentSubtasks.length > 0
@@ -745,6 +759,86 @@ export default function AIPipelinePage() {
         </div>
       )}
 
+      {selectedDetail?.status === 'failed' &&
+        (selectedDetail.error_message || selectedDetail.failures.length > 0) && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]"
+          >
+            <p className="font-semibold">
+              Pipeline Run Failed at Stage: {selectedDetail.current_node}
+            </p>
+            <p className="mt-1 text-xs">
+              {selectedDetail.error_message ??
+                selectedDetail.failures[selectedDetail.failures.length - 1]
+                  ?.error_message ??
+                'Agent execution encountered an unexpected error.'}
+            </p>
+          </div>
+        )}
+
+      {selectedDetail && isClarificationStatus(selectedDetail.status) && (
+        <Card className="border-[#FDE68A] bg-[#FFFBEB] p-5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Badge variant="warning" dot>
+                  Paused at Checkpoint
+                </Badge>
+                <span className="text-xs font-semibold uppercase tracking-[0.06em] text-[#92400E]">
+                  Project Manager Needs Clarification
+                </span>
+              </div>
+              <p className="text-sm font-medium text-[#78350F]">
+                {selectedDetail.clarification_question ??
+                  'Provide additional details about the target repository, UI expectations, or acceptance criteria to continue the 8-agent pipeline.'}
+              </p>
+            </div>
+            <form
+              onSubmit={handleResumeClarification}
+              className="flex w-full flex-col gap-2 sm:flex-row lg:w-auto lg:min-w-[440px]"
+            >
+              <input
+                type="text"
+                value={clarificationAnswer}
+                onChange={(e) => setClarificationAnswer(e.target.value)}
+                placeholder="Answer clarification question to resume..."
+                className="h-10 flex-1 rounded-xl border border-[#FCD34D] bg-white px-3 text-xs text-[#17152C] focus:border-[#D97706] focus:outline-none"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                loading={resuming}
+                disabled={resuming || clarificationAnswer.trim().length < 2}
+              >
+                Resume Pipeline
+              </Button>
+            </form>
+          </div>
+        </Card>
+      )}
+
+      {selectedDetail?.status === 'awaiting_approval' && (
+        <Card className="border-[#A7F3D0] bg-[#ECFDF5] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#065F46]">
+                Deliverable Staged — Client Approval Required
+              </p>
+              <p className="text-xs text-[#047857]">
+                All engineering, QA, security, and DevOps stages completed. Review the branch diff or approve deployment in Approvals.
+              </p>
+            </div>
+            <Link href="/dashboard/approvals">
+              <Button variant="primary" size="sm">
+                Open Approvals
+              </Button>
+            </Link>
+          </div>
+        </Card>
+      )}
+
       {/* Top 6 KPI Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {/* 1. Pipeline Status */}
@@ -758,12 +852,18 @@ export default function AIPipelinePage() {
                   ? 'success'
                   : selectedDetail?.status === 'failed'
                     ? 'danger'
-                    : selectedDetail
-                      ? 'violet'
-                      : 'neutral'
+                    : isClarificationStatus(selectedDetail?.status)
+                      ? 'warning'
+                      : selectedDetail
+                        ? 'violet'
+                        : 'neutral'
               }
             >
-              {selectedDetail ? 'LIVE' : 'IDLE'}
+              {selectedDetail
+                ? isClarificationStatus(selectedDetail.status)
+                  ? 'CLARIFY'
+                  : 'LIVE'
+                : 'IDLE'}
             </Badge>
           </div>
           <p className="mt-2 font-[family-name:var(--font-manrope)] text-lg font-bold text-[#17152C]">
@@ -1119,10 +1219,20 @@ export default function AIPipelinePage() {
                       >
                         {idx + 1}. {st.title}
                       </span>
-                      {st.status === 'completed' ? (
+                      {st.status === 'completed' || st.status === 'awaiting_approval' ? (
                         <Check className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
                       ) : st.status === 'running' ? (
                         <span className="h-3 w-3 shrink-0 rounded-full border-2 border-[#7C3AED]" />
+                      ) : isClarificationStatus(st.status) ? (
+                        <span
+                          title="Needs Clarification"
+                          className="h-3 w-3 shrink-0 rounded-full bg-[#F59E0B]"
+                        />
+                      ) : st.status === 'failed' ? (
+                        <span
+                          title="Failed"
+                          className="h-3 w-3 shrink-0 rounded-full bg-[#EF4444]"
+                        />
                       ) : (
                         <span className="h-3 w-3 shrink-0 rounded-full border border-[#CBD5E1]" />
                       )}
@@ -1138,7 +1248,8 @@ export default function AIPipelinePage() {
               )}
             </div>
 
-            {selectedDetail?.status === 'awaiting_clarification' &&
+            {selectedDetail &&
+              isClarificationStatus(selectedDetail.status) &&
               selectedDetail.clarification_question && (
                 <form
                   onSubmit={handleResumeClarification}

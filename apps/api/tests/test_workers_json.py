@@ -2,7 +2,23 @@
 
 from __future__ import annotations
 
+from app.agents.orchestrator import _coerce_str_list, _normalize_agent_type, _safe_estimated_minutes
 from app.agents.workers import _extract_json_object
+
+
+def test_orchestrator_normalizes_real_llm_subtask_fields() -> None:
+    assert _normalize_agent_type("Frontend Developer") == "frontend_developer"
+    assert _normalize_agent_type("UI/UX Designer") == "ui_ux_designer"
+    assert _normalize_agent_type("ui/ux") == "ui_ux_designer"
+    assert _normalize_agent_type("QA") == "qa_engineer"
+    assert _normalize_agent_type("Database Engineer") == "database_engineer"
+    assert _normalize_agent_type("unknown-role") == "backend_developer"
+
+    assert _safe_estimated_minutes("30 mins") == 30
+    assert _safe_estimated_minutes(None) == 45
+    assert _safe_estimated_minutes("1") == 5
+    assert _coerce_str_list("Step 1") == ["Step 1"]
+    assert _coerce_str_list(["A", "", None, "B"]) == ["A", "B"]
 
 
 def test_extract_json_object_handles_fences_prose_commas_and_truncation() -> None:
