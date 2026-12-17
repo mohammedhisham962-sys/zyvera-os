@@ -1525,19 +1525,6 @@ export function AIProviderGatewayManager() {
             </div>
           </div>
 
-            <div className="rounded-xl border border-[#E6DFFF] bg-[#FAF9FF] p-3.5 space-y-1.5">
-              <label className="block text-xs font-semibold text-[#17152C]">
-                Role Specialization Instructions (System Prompt)
-              </label>
-              <textarea
-                rows={4}
-                value={agSystemPrompt}
-                onChange={(e) => setAgSystemPrompt(e.target.value)}
-                placeholder="Role-specific engineering behavior, boundaries, and output expectations (min 20 characters)..."
-                className="w-full rounded-xl border border-[#E6DFFF] bg-white p-3 text-xs text-[#17152C] focus:border-[#9670E8] focus:outline-none"
-              />
-            </div>
-
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => setCredModalOpen(false)}>
               Cancel
