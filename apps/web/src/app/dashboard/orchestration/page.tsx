@@ -466,9 +466,8 @@ export default function AIPipelinePage() {
     }
   };
 
-  const handleResumeClarification = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!selectedDetail || clarificationAnswer.trim().length < 2) return;
+  const resumeWithAnswer = async (answerText: string) => {
+    if (!selectedDetail || answerText.trim().length < 2) return;
     setError(null);
     setResuming(true);
     try {
@@ -480,7 +479,7 @@ export default function AIPipelinePage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            clarification_answer: clarificationAnswer.trim(),
+            clarification_answer: answerText.trim(),
           }),
         }
       );
@@ -501,6 +500,17 @@ export default function AIPipelinePage() {
     } finally {
       setResuming(false);
     }
+  };
+
+  const handleResumeClarification = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await resumeWithAnswer(clarificationAnswer);
+  };
+
+  const handleAutoResolveAndRun = async () => {
+    await resumeWithAnswer(
+      'Proceed autonomously with sensible defaults based on the repository files and ticket request. Apply changes cleanly across all matching files and prepare a Pull Request.'
+    );
   };
 
   if (loading) {
@@ -813,6 +823,16 @@ export default function AIPipelinePage() {
                 disabled={resuming || clarificationAnswer.trim().length < 2}
               >
                 Resume Pipeline
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                loading={resuming}
+                disabled={resuming}
+                onClick={() => void handleAutoResolveAndRun()}
+              >
+                Auto-Resolve &amp; Run All
               </Button>
             </form>
           </div>

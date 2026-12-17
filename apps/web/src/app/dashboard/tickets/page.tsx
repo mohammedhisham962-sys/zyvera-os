@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
   Calendar,
@@ -95,6 +96,7 @@ function statusVariant(status: string) {
 }
 
 export default function TicketsPage() {
+  const router = useRouter();
   const { memberships, hasAnyRole } = useAuth();
   const canCreateTicket = hasAnyRole([
     'SUPER_ADMIN',
@@ -108,6 +110,11 @@ export default function TicketsPage() {
     'ADMIN',
     'PROJECT_MANAGER',
     'CLIENT_ADMIN',
+  ]);
+  const canAutoRunPipeline = hasAnyRole([
+    'SUPER_ADMIN',
+    'ADMIN',
+    'PROJECT_MANAGER',
   ]);
   const isAgencyAdmin = hasAnyRole(['SUPER_ADMIN', 'ADMIN']);
 
@@ -137,6 +144,7 @@ export default function TicketsPage() {
   const [ticketType, setTicketType] = React.useState<TicketType>('FEATURE');
   const [priority, setPriority] = React.useState<TicketPriority>('MEDIUM');
   const [dueDate, setDueDate] = React.useState('');
+  const [autoRunOnSubmit, setAutoRunOnSubmit] = React.useState(true);
   const [creating, setCreating] = React.useState(false);
   const [createError, setCreateError] = React.useState<string | null>(null);
 
@@ -360,6 +368,29 @@ export default function TicketsPage() {
       setPriority('MEDIUM');
       setDueDate('');
       setReloadTick((n) => n + 1);
+
+      if (canAutoRunPipeline && autoRunOnSubmit && body && 'id' in body) {
+        const runRes = await fetch(
+          `/api/organizations/${encodeURIComponent(
+            targetProject.organization_id
+          )}/orchestration/tickets/${encodeURIComponent(body.id)}/run`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ auto_approve_plan: true }),
+          }
+        );
+        if (runRes.ok) {
+          router.push('/dashboard/orchestration');
+          return;
+        }
+        const runErr = (await runRes.json().catch(() => null)) as { detail?: string } | null;
+        setError(
+          `Ticket created (${body.ticket_number}), but autonomous pipeline failed: ${
+            runErr?.detail ?? 'see AI Pipeline for details.'
+          }`
+        );
+      }
     } catch {
       setCreateError('Unable to reach the ticket service.');
     } finally {
@@ -741,6 +772,20 @@ export default function TicketsPage() {
               onChange={(e) => setDueDate(e.target.value)}
             />
           </div>
+
+          {canAutoRunPipeline && (
+            <label className="flex items-center gap-2.5 rounded-xl border border-[#E6DFFF] bg-[#FAF9FF] px-3 py-2.5 text-xs text-[#17152C] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoRunOnSubmit}
+                onChange={(e) => setAutoRunOnSubmit(e.target.checked)}
+                className="h-4 w-4 rounded border-[#C7AEFF] accent-[#9670E8]"
+              />
+              <span>
+                Automatically analyze, build, verify, and open a GitHub Pull Request with all 8 AI agents right after submit
+              </span>
+            </label>
+          )}
 
           {createError && (
             <p className="text-xs font-medium text-[#B91C1C]" role="alert">

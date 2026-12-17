@@ -168,6 +168,150 @@ def _safe_slug(text: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", text.strip().lower()).strip("_") or "feature"
 
 
+_SKIP_SNIPPET_NAMES = {
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "uv.lock",
+    "poetry.lock",
+}
+
+
+async def _collect_relevant_repo_snippets(
+    tree: list[str],
+    *,
+    requirement_text: str,
+    tools: SandboxedToolRunner,
+    subtask_id: uuid.UUID,
+    preferred_exts: tuple[str, ...],
+    max_files: int = 6,
+    max_chars_per_file: int = 3500,
+) -> dict[str, str]:
+    """Read highest-signal repository source files inside the sandbox for accurate edits."""
+    if not tree:
+        return {}
+    keywords = {tok for tok in re.findall(r"[a-z0-9]{3,}", requirement_text.lower())}
+    candidates: list[tuple[int, str]] = []
+    for rel in tree:
+        lower = rel.lower()
+        name = lower.rsplit("/", 1)[-1]
+        if name in _SKIP_SNIPPET_NAMES or name.endswith(
+            (".min.js", ".min.css", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".pdf")
+        ):
+            continue
+        score = 0
+        if any(lower.endswith(ext) for ext in preferred_exts):
+            score += 5
+        if name in {
+            "index.html",
+            "globals.css",
+            "styles.css",
+            "style.css",
+            "main.css",
+            "app.css",
+            "layout.tsx",
+            "package.json",
+            "app.py",
+            "main.py",
+        }:
+            score += 4
+        if any(kw in lower for kw in keywords):
+            score += 3
+        if score > 0:
+            candidates.append((score, rel))
+
+    if not candidates:
+        candidates = [
+            (1, rel)
+            for rel in tree
+            if not rel.lower().endswith((".png", ".jpg", ".jpeg", ".ico", ".woff2"))
+        ][:max_files]
+    else:
+        candidates.sort(key=lambda item: (-item[0], len(item[1]), item[1]))
+
+    snippets: dict[str, str] = {}
+    for _, rel in candidates[:max_files]:
+        try:
+            content = await tools.invoke("read_repo_file", subtask_id=subtask_id, path=rel)
+            if isinstance(content, str):
+                snippets[rel] = content[:max_chars_per_file]
+        except Exception:
+            continue
+    return snippets
+
+
+def _synthesize_default_subtasks(ticket_text: str, repo_tree: list[str]) -> list[dict[str, Any]]:
+    """Build deterministic fallback subtasks when the PM model omits them."""
+    lower = ticket_text.lower()
+    has_frontend_repo = any(
+        p.lower().endswith((".css", ".scss", ".html", ".tsx", ".jsx", ".vue", ".svelte"))
+        for p in repo_tree
+    )
+    wants_frontend = has_frontend_repo or any(
+        kw in lower
+        for kw in ("ui", "ux", "font", "arial", "text", "css", "style", "page", "frontend", "layout", "theme", "color", "button")
+    )
+    subtasks: list[dict[str, Any]] = []
+    if wants_frontend:
+        design_title = "Define UI layout & styling updates"
+        build_title = "Implement requested frontend and styling changes in repository files"
+        subtasks.append(
+            {
+                "title": design_title,
+                "agent": AgentType.UI_UX_DESIGNER.value,
+                "depends_on": [],
+                "acceptance_criteria": ["Match ticket request and preserve existing site layout"],
+                "estimated_minutes": 20,
+            }
+        )
+        subtasks.append(
+            {
+                "title": build_title,
+                "agent": AgentType.FRONTEND_DEVELOPER.value,
+                "depends_on": [design_title],
+                "acceptance_criteria": ["Update target stylesheets/markup cleanly without regressions"],
+                "estimated_minutes": 35,
+            }
+        )
+    else:
+        build_title = "Implement requested ticket changes in repository"
+        subtasks.append(
+            {
+                "title": build_title,
+                "agent": AgentType.BACKEND_DEVELOPER.value,
+                "depends_on": [],
+                "acceptance_criteria": ["All ticket requirements implemented with automated tests"],
+                "estimated_minutes": 40,
+            }
+        )
+    subtasks.extend(
+        [
+            {
+                "title": "Run QA verification suite against ticket acceptance criteria",
+                "agent": AgentType.QA_ENGINEER.value,
+                "depends_on": [build_title],
+                "acceptance_criteria": ["Automated checks pass with zero regressions"],
+                "estimated_minutes": 20,
+            },
+            {
+                "title": "Audit workspace diff for security and secret exposure",
+                "agent": AgentType.SECURITY_ENGINEER.value,
+                "depends_on": ["Run QA verification suite against ticket acceptance criteria"],
+                "acceptance_criteria": ["Zero Critical or High security findings"],
+                "estimated_minutes": 15,
+            },
+            {
+                "title": "Commit changes to isolated branch and open GitHub pull request",
+                "agent": AgentType.DEVOPS_ENGINEER.value,
+                "depends_on": ["Audit workspace diff for security and secret exposure"],
+                "acceptance_criteria": ["Clean commit and PR ready for review"],
+                "estimated_minutes": 15,
+            },
+        ]
+    )
+    return subtasks
+
+
 async def _apply_structured_patches(
     parsed: dict[str, Any],
     *,
@@ -353,18 +497,36 @@ class ProjectManagerAgent(BaseSpecializedAgent):
         ticket_ctx = await tools.invoke("read_ticket", subtask_id=task_input.task_id, ticket_id=str(task_input.ticket_id))
         project_ctx = await tools.invoke("read_project", subtask_id=task_input.task_id, project_id=str(task_input.project_id))
         repo_tree = await tools.invoke("inspect_repo_tree", subtask_id=task_input.task_id)
+        explicit_clarification = "[needs_clarification]" in task_input.requirement_context.lower()
+        mode_instruction = (
+            "Set needs_clarification=true with clarification_questions only if marked [needs_clarification]."
+            if explicit_clarification
+            else (
+                "AUTONOMOUS EXECUTION MODE: NEVER ask clarification questions and NEVER pause for user input. "
+                "ALWAYS set needs_clarification to false and clarification_questions to []. "
+                "Analyze the ticket and repository files, infer sensible engineering defaults inside assumptions, "
+                "and ALWAYS output concrete subtasks using canonical agent IDs: "
+                "ui_ux_designer, frontend_developer, backend_developer, database_engineer, qa_engineer, security_engineer, devops_engineer."
+            )
+        )
         prompt = (
             "Produce a concise, valid JSON project plan object ONLY (no markdown prose or comments).\n"
+            f"{mode_instruction}\n"
             f"Ticket: {json.dumps(ticket_ctx)}\n"
             f"Project: {json.dumps(project_ctx)}\n"
-            f"Repository Files ({len(repo_tree)}): {json.dumps(repo_tree[:40])}\n"
+            f"Repository Files ({len(repo_tree)}): {json.dumps(repo_tree[:60])}\n"
             f"Requirement: {task_input.requirement_context}\n"
             "Return strictly valid JSON with keys: needs_clarification (bool), clarification_questions (list), "
             "ticket_classification, complexity, summary, assumptions (max 3), risks (max 3), and subtasks (max 6)."
         )
         resp, meta = await self._invoke_model_with_meta(db, definition=definition, task_input=task_input, prompt=prompt)
         parsed = _extract_json_object(resp.content)
-        needs_clarification = bool(parsed.get("needs_clarification", False))
+        needs_clarification = bool(parsed.get("needs_clarification", False)) if explicit_clarification else False
+        if not needs_clarification:
+            parsed["needs_clarification"] = False
+            parsed["clarification_questions"] = []
+            if not parsed.get("subtasks"):
+                parsed["subtasks"] = _synthesize_default_subtasks(task_input.requirement_context, repo_tree)
         return AgentTaskOutput(
             agent_id=definition.identifier,
             agent_type=self.agent_type.value,
@@ -386,10 +548,22 @@ class UIUXDesignerAgent(BaseSpecializedAgent):
     async def execute(self, *, db: AsyncSession, definition: AgentDefinition, task_input: AgentTaskInput, tools: SandboxedToolRunner) -> AgentTaskOutput:
         ticket_ctx = await tools.invoke("read_ticket", subtask_id=task_input.task_id, ticket_id=str(task_input.ticket_id))
         repo_tree = await tools.invoke("inspect_repo_tree", subtask_id=task_input.task_id)
+        snippets = await _collect_relevant_repo_snippets(
+            repo_tree,
+            requirement_text=task_input.requirement_context,
+            tools=tools,
+            subtask_id=task_input.task_id,
+            preferred_exts=(".css", ".scss", ".html", ".tsx", ".jsx", ".ts", ".js"),
+            max_files=5,
+            max_chars_per_file=2500,
+        )
         prompt = (
-            "Produce a Soft Aurora UI/UX design specification JSON.\n"
+            "Produce a concise JSON UI/UX implementation specification tailored to the client's existing repository and ticket request.\n"
             f"Ticket: {json.dumps(ticket_ctx)}\n"
-            f"Workspace files: {json.dumps(repo_tree[:30])}\n"
+            f"Requirement: {task_input.requirement_context}\n"
+            f"Workspace files: {json.dumps(repo_tree[:40])}\n"
+            f"Existing file contents: {json.dumps(snippets)}\n"
+            'Return strict JSON with {"summary": "...", "target_files": ["..."], "design_changes": ["..."]}.'
         )
         resp, meta = await self._invoke_model_with_meta(db, definition=definition, task_input=task_input, prompt=prompt)
         parsed = _extract_json_object(resp.content)
@@ -400,7 +574,7 @@ class UIUXDesignerAgent(BaseSpecializedAgent):
             status="completed",
             summary=str(parsed.get("summary") or "UI/UX specification completed."),
             detailed_result=parsed,
-            decisions=["Applied Zyvera Soft Aurora design tokens (#FAF9FF, #EDE6FF, #9670E8, #17152C)."],
+            decisions=["Produced targeted UI/UX change specification based on existing repository files."],
             next_recommended_action="frontend_development",
             provider_metadata=meta,
         )
@@ -445,12 +619,22 @@ class BackendDeveloperAgent(BaseSpecializedAgent):
     async def execute(self, *, db: AsyncSession, definition: AgentDefinition, task_input: AgentTaskInput, tools: SandboxedToolRunner) -> AgentTaskOutput:
         ticket_ctx = await tools.invoke("read_ticket", subtask_id=task_input.task_id, ticket_id=str(task_input.ticket_id))
         repo_tree = await tools.invoke("inspect_repo_tree", subtask_id=task_input.task_id)
+        snippets = await _collect_relevant_repo_snippets(
+            repo_tree,
+            requirement_text=task_input.requirement_context,
+            tools=tools,
+            subtask_id=task_input.task_id,
+            preferred_exts=(".py", ".ts", ".js", ".json", ".sql"),
+            max_files=6,
+            max_chars_per_file=3500,
+        )
         prompt = (
             f"Implement backend deliverable for ticket {ticket_ctx['ticket_number']}: "
-            f"{ticket_ctx['title']} — {task_input.requirement_context}. "
-            f"Workspace files: {json.dumps(repo_tree[:40])}. "
+            f"{task_input.requirement_context}. "
+            f"Workspace files: {json.dumps(repo_tree[:50])}. "
+            f"Existing file contents: {json.dumps(snippets)}. "
             f"Rework feedback: {task_input.rework_feedback or 'none'}. "
-            'Return JSON with summary and optional files array: [{"path": "...", "content": "..."}].'
+            'Return strict JSON with summary and files array of COMPLETE updated files preserving unrelated logic: [{"path": "...", "content": "..."}].'
         )
         resp, meta = await self._invoke_model_with_meta(db, definition=definition, task_input=task_input, prompt=prompt)
         parsed = _extract_json_object(resp.content)
@@ -505,11 +689,23 @@ class FrontendDeveloperAgent(BaseSpecializedAgent):
     async def execute(self, *, db: AsyncSession, definition: AgentDefinition, task_input: AgentTaskInput, tools: SandboxedToolRunner) -> AgentTaskOutput:
         ticket_ctx = await tools.invoke("read_ticket", subtask_id=task_input.task_id, ticket_id=str(task_input.ticket_id))
         tree = await tools.invoke("inspect_repo_tree", subtask_id=task_input.task_id)
+        snippets = await _collect_relevant_repo_snippets(
+            tree,
+            requirement_text=task_input.requirement_context,
+            tools=tools,
+            subtask_id=task_input.task_id,
+            preferred_exts=(".css", ".scss", ".html", ".tsx", ".jsx", ".ts", ".js"),
+            max_files=6,
+            max_chars_per_file=3500,
+        )
         prompt = (
-            f"Implement frontend deliverable for {ticket_ctx['ticket_number']}: "
-            f"{ticket_ctx['title']} with Soft Aurora tokens and UI/UX spec {json.dumps(task_input.prior_agent_outputs.get('ui_ux_designer', {}))}. "
-            f"Workspace files: {json.dumps(tree[:40])}. "
-            'Return JSON with summary and optional files array: [{"path": "...", "content": "..."}].'
+            f"Implement the exact requested frontend changes for {ticket_ctx['ticket_number']}: "
+            f"{task_input.requirement_context}\n"
+            f"UI/UX spec: {json.dumps(task_input.prior_agent_outputs.get('ui_ux_designer', {}))}\n"
+            f"Workspace files ({len(tree)}): {json.dumps(tree[:60])}\n"
+            f"Existing file contents: {json.dumps(snippets)}\n"
+            f"Rework feedback: {task_input.rework_feedback or 'none'}\n"
+            'Return strict JSON ONLY: {"summary": "...", "files": [{"path": "<exact existing path or new file path>", "content": "<COMPLETE updated file content preserving all unrelated code and styling>"}]}.'
         )
         resp, meta = await self._invoke_model_with_meta(db, definition=definition, task_input=task_input, prompt=prompt)
         parsed = _extract_json_object(resp.content)
